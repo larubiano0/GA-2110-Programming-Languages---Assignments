@@ -72,14 +72,89 @@
     [else (error 'lookup "No binding found")]))
 
 
-; TODO: you must implement this.
-; It if e has type t under environment env, then
-; (tc-env env e) should return t.
-; Otherwise, if e is not well-typed (i.e. does not type check), tc-env should raise an exception
-; of some form using the 'error' construct in plai-typed.
+(define (check-type (actual : Type) (expected : Type)) : Type
+  (if (equal? actual expected)
+      actual
+      (error 'tc-env (string-append (string-append "Expected " (to-string expected))
+                                    (string-append ", got " (to-string actual))))))
+
+(define (numeric-result (left : Type) (right : Type)) : Type
+  (if (and (numT? left) (numT? right))
+      (numT)
+      (error 'tc-env "Expected two numbers")))
 
 (define (tc-env (env : TyEnv) (e : Expr)) : Type
-  (error 'tc-env "Not implemented"))
+  (type-case Expr e
+    [numC (n) (numT)]
+    [voidC () (voidT)]
+    [boolC (b) (boolT)]
+    [idC (x) (lookup x env)]
+
+    [pairC (left right) (pairT (tc-env env left) (tc-env env right))]
+    [fstC (p)
+      (type-case Type (tc-env env p)
+        [pairT (left right) left]
+        [else (error 'fst "Expected a pair")])]
+    [sndC (p)
+      (type-case Type (tc-env env p)
+        [pairT (left right) right]
+        [else (error 'snd "Expected a pair")])]
+
+    [plusC (left right) (numeric-result (tc-env env left) (tc-env env right))]
+    [timesC (left right) (numeric-result (tc-env env left) (tc-env env right))]
+    [equal?C (left right)
+      (begin
+        (check-type (tc-env env right) (tc-env env left))
+        (boolT))]
+    [ifC (test then-expr else-expr)
+      (begin
+        (check-type (tc-env env test) (boolT))
+        (check-type (tc-env env else-expr) (tc-env env then-expr)))]
+
+    [letC (x rhs body)
+      (tc-env (extend-env (bind x (tc-env env rhs)) env) body)]
+    [lambdaC (x argT body)
+      (funT argT (tc-env (extend-env (bind x argT) env) body))]
+    [appC (fn arg)
+      (type-case Type (tc-env env fn)
+        [funT (argT retT)
+          (begin
+            (check-type (tc-env env arg) argT)
+            retT)]
+        [else (error 'app "Expected a function")])]
+    [recC (f x argT retT body)
+      (let* ([signature (funT argT retT)]
+             [fn-env (extend-env (bind f signature) env)]
+             [body-env (extend-env (bind x argT) fn-env)])
+        (begin
+          (check-type (tc-env body-env body) retT)
+          signature))]
+
+    [emptyC (t) (listT t)]
+    [consC (head tail)
+      (check-type (tc-env env tail) (listT (tc-env env head)))]
+    [firstC (xs)
+      (type-case Type (tc-env env xs)
+        [listT (t) t]
+        [else (error 'first "Expected a list")])]
+    [restC (xs)
+      (type-case Type (tc-env env xs)
+        [listT (t) (listT t)]
+        [else (error 'rest "Expected a list")])]
+    [is-empty?C (xs)
+      (if (listT? (tc-env env xs))
+          (boolT)
+          (error 'is-empty? "Expected a list"))]
+
+    [boxC (value) (boxT (tc-env env value))]
+    [unboxC (b)
+      (type-case Type (tc-env env b)
+        [boxT (t) t]
+        [else (error 'unbox "Expected a box")])]
+    [set-box!C (b value)
+      (begin
+        (check-type (tc-env env b) (boxT (tc-env env value)))
+        (voidT))]))
 
 (define (tc (e : Expr))
   (tc-env empty-env e))
